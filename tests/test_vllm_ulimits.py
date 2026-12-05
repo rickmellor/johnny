@@ -32,3 +32,16 @@ def test_absolute_weights_dir_is_mounted_read_only_at_weights():
     vols = [argv[i + 1] for i, a in enumerate(argv) if a == "-v"]
     assert "/home/rick/models/tcclaviger:/weights:ro" in vols
     assert argv.index("-v") < argv.index("img:tag")
+
+
+def test_security_opts_become_docker_flags_before_the_image():
+    argv = VllmDriver().compose(_spec(security_opts=["seccomp=~/x/profile.json", "seccomp=unconfined"]))
+    image_at = argv.index(_spec()["image"])
+    opts = [argv[i + 1] for i, a in enumerate(argv) if a == "--security-opt"]
+    assert opts[0].startswith("seccomp=/") and opts[0].endswith("/x/profile.json") and "~" not in opts[0]
+    assert opts[1] == "seccomp=unconfined"
+    assert all(i < image_at for i, a in enumerate(argv) if a == "--security-opt")
+
+
+def test_no_security_opts_by_default():
+    assert "--security-opt" not in VllmDriver().compose(_spec())

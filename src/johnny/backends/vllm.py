@@ -215,6 +215,14 @@ class VllmDriver(Driver):
         # memlock is 8 MiB; engines that pin large host buffers (expert offload to RAM) need it lifted.
         for u in extra.get("ulimits") or []:
             args += ["--ulimit", str(u)]
+        # extra.security_opts: ["seccomp=/path/profile.json", ...] → docker --security-opt, verbatim
+        # (host path ~-expanded after "seccomp="). Docker's default seccomp profile denies io_uring,
+        # which the tcclaviger engine needs to long-term-pin its host PLE table.
+        for o in extra.get("security_opts") or []:
+            key, sep, val = str(o).partition("=")
+            if key == "seccomp" and sep and val not in ("unconfined", "builtin"):
+                val = str(Path(val).expanduser())
+            args += ["--security-opt", f"{key}{sep}{val}"]
         if spec.get("models_dir"):
             args += ["-v", f"{spec['models_dir']}:/models"]
         if spec.get("weights_dir"):
