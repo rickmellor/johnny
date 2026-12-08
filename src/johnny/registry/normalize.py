@@ -65,14 +65,16 @@ def is_cpu(p: dict) -> bool:
 
 def tp_label(p: dict) -> str:
     """The parallelism knob, rendered per backend. CPU/pooling placements show 'CPU'
-    (they take no cards). vLLM has a real TP; llama.cpp instead tensor-splits across every
-    offloaded card (no TP param), which we show as 'split'."""
+    (they take no cards). vLLM has a real TP, printed bare; Radiance prints it as
+    `TP<n>` (the radiance branch below is deliberately backend-gated, so cli._render_pick
+    — which prefixes `TP` itself for a bare digit — never doubles it); llama.cpp instead
+    tensor-splits across every offloaded card (no TP param), which we show as 'split'."""
     if is_cpu(p):
         return "CPU"
     k = _knobs(p)
     tp = k.get("tensor_parallel_size")
     if tp:
-        return str(tp)
+        return f"TP{tp}" if p.get("backend") == "radiance" else str(tp)
     if p.get("backend") == "llamacpp":
         return "split" if (gpu_count(p) or 0) > 1 else "1"
     return "—"
@@ -109,7 +111,13 @@ def current_runtimes(cfg: dict | None) -> dict:
     """Map backend -> the image johnny would launch today (from config `docker.*`).
     Used to flag placements pinned to a runtime you've since moved off of."""
     docker = (cfg or {}).get("docker") or {}
-    return {"vllm": docker.get("vllm_image"), "llamacpp": docker.get("llamacpp_image")}
+    from ..config import DEFAULT_RADIANCE_IMAGE
+
+    return {
+        "vllm": docker.get("vllm_image"),
+        "llamacpp": docker.get("llamacpp_image"),
+        "radiance": docker.get("radiance_image") or DEFAULT_RADIANCE_IMAGE,
+    }
 
 
 def _tag(image: str | None) -> str | None:

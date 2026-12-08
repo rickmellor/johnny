@@ -195,7 +195,9 @@ class RadianceDriver(Driver):
         for o in opts:
             args += ["--security-opt", str(o)]
         if spec.get("models_dir"):
-            args += ["-v", f"{spec['models_dir']}:/models"]
+            # Read-only: Radiance only mmaps weights. A writable /models would let a
+            # seat write back into the models tree (see the --user note above).
+            args += ["-v", f"{spec['models_dir']}:/models:ro"]
         if spec.get("weights_dir"):
             # Absolute identity.local_path: build_spec points model_path at /weights/<name>.
             args += ["-v", f"{spec['weights_dir']}:/weights:ro"]

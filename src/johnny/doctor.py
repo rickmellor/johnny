@@ -82,7 +82,9 @@ def run_checks() -> list[dict]:
     # --- backend CLIs available ---
     avail = []
     if which("docker"):
-        avail.append("vllm(docker)")
+        # Both docker-backed engines share the daemon; radiance's seats are docker
+        # containers too (backends/radiance.py), so docker presence is its precondition.
+        avail += ["vllm(docker)", "radiance(docker)"]
     if which("lms"):
         avail.append("lmstudio(lms)")
     if which("ollama"):

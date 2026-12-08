@@ -203,7 +203,8 @@ def test_compose_mounts_models_weights_nas_and_extra_mounts(tmp_path):
     spec["nas_dir"] = "/mnt/nas"
     argv = RadianceDriver(state_dir=tmp_path).compose(spec)
     vols = _flag(argv, "-v")
-    assert "/mnt/data/models:/models" in vols
+    assert "/mnt/data/models:/models:ro" in vols  # read-only: radiance only mmaps weights
+    assert "/mnt/data/models:/models" not in vols
     assert "/home/rick/models/tcclaviger:/weights:ro" in vols
     assert "/mnt/nas:/nas:ro" in vols
     assert f"{Path.home()}/scratch/patch.py:/opt/patch.py:ro" in vols
@@ -310,3 +311,12 @@ def test_probe_model_rad_vs_other():
     drv = RadianceDriver()
     assert drv.probe_model("/models/x.rad") == {"quant": "radiance"}
     assert drv.probe_model("/models/x.gguf") == {} and drv.probe_model("/models/x") == {}
+
+
+# ---- wiring seams the driver alone can't cover ------------------------------
+
+
+def test_models_dir_mount_is_read_only(tmp_path):
+    # The mount flag itself, isolated: compose must never hand a seat a writable /models.
+    vols = _flag(RadianceDriver(state_dir=tmp_path).compose(_spec()), "-v")
+    assert [v for v in vols if v.endswith(":/models") or v.endswith(":/models:ro")] == ["/mnt/data/models:/models:ro"]

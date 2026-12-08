@@ -41,6 +41,10 @@ DEFAULT_VLLM_CPU_IMAGE = "vllm/vllm-openai-cpu:v0.27.1"
 # the ENTRYPOINT; no vendor split (the same image targets the box's GPU arch).
 DEFAULT_LLAMACPP_IMAGE = "johnny-llamacpp-dsv4:gfx1201"
 
+# Radiance (stilldeadcode/radiance) — a self-contained engine configured by ONE YAML
+# file (see backends/radiance.py). Vendor-neutral image; no gfx/arch tag here.
+DEFAULT_RADIANCE_IMAGE = "stilldeadcode/radiance:2.7.0"
+
 
 @dataclass
 class Paths:
@@ -132,6 +136,7 @@ def autodiscover() -> dict:
     backends = {
         "vllm": bool(which("docker")) and os.name == "posix",
         "llamacpp": bool(which("docker")) and os.name == "posix",
+        "radiance": bool(which("docker")) and os.name == "posix",
         "lmstudio": bool(which("lms")),
         "ollama": bool(which("ollama")),
     }
@@ -231,6 +236,10 @@ def resolve_image(cfg: dict, *, device: str = "gpu", backend: str = "vllm",
             pass
     if backend == "llamacpp":
         return docker.get("llamacpp_image")
+    if backend == "radiance":
+        # Radiance has one image for every model/arch (the config file, not the image
+        # tag, is what varies), so there is no cpu variant and no vendor split here.
+        return docker.get("radiance_image") or DEFAULT_RADIANCE_IMAGE
     if device == "cpu":
         return docker.get("cpu_image") or DEFAULT_VLLM_CPU_IMAGE
     return docker.get("vllm_image")
@@ -245,6 +254,7 @@ def build_default_config(disc: dict | None = None) -> dict:
             "vllm_image": _default_vllm_image(disc.get("vendor")),
             "cpu_image": DEFAULT_VLLM_CPU_IMAGE,
             "llamacpp_image": DEFAULT_LLAMACPP_IMAGE,
+            "radiance_image": DEFAULT_RADIANCE_IMAGE,
             "shm_size": "16g",
         },
         "network": {

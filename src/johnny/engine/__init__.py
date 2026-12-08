@@ -27,6 +27,8 @@ def drivers_from_config(cfg: dict | None = None) -> dict:
                 drivers[name] = get_driver("vllm", models_dir=roots.get("models_dir"), image=docker.get("vllm_image"))
             elif name == "llamacpp":
                 drivers[name] = get_driver("llamacpp", models_dir=roots.get("models_dir"), image=docker.get("llamacpp_image"))
+            elif name == "radiance":
+                drivers[name] = get_driver("radiance", models_dir=roots.get("models_dir"), image=docker.get("radiance_image"))
             else:
                 drivers[name] = get_driver(name)
         except Exception:

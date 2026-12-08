@@ -47,6 +47,7 @@ INFER_IMAGE_HINTS = (
     "sglang",
     "tgi",
     "text-generation",
+    "radiance",
 )
 
 
