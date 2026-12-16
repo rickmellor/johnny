@@ -28,17 +28,25 @@ def _find(seats, target):
     # decides which one wins. Profile file order only breaks the no-seat tie (the
     # absent estimate names the first-profile model, as before).
     hints = profiles.role_to_models(target) or [target]
+    declared = profiles.role_to_seats(target)
     # Same model on several seats (2026-09-23, daily-q3: three INT4 TP2 seats as chat/coder/worker):
     # the profile's role → port pairing is the only thing that tells them apart, so it wins first.
-    for model, port in profiles.role_to_seats(target):
+    for model, port in declared:
         for s in seats:
             labels = (s.extra or {}).get("labels", {})
             if s.port == port and (s.model == model or labels.get("johnny.model") == model):
                 return s, model
+    # Pass 2, model alone: for a role that declares its own port(s) it may not land on a
+    # port some OTHER role declared — that seat belongs to the other role, and answering
+    # here would report `ready` at the wrong endpoint while the real seat is missing.
+    # Otherwise (bare model id / seat name, or a role with no port) it stays as it was.
+    claimed = profiles.other_role_ports(target) if declared else set()
     for hint in hints:
         for s in seats:
             labels = (s.extra or {}).get("labels", {})
             if s.model == hint or labels.get("johnny.model") == hint:
+                if (labels.get("johnny.model") or s.model, s.port) in claimed:
+                    continue
                 return s, hint
     return None, hints[0]
 

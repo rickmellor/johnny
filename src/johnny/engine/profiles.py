@@ -39,7 +39,11 @@ def role_to_models(role: str) -> list[str]:
 
     A profile may also declare `role_aliases: {coder: chat}` — "this fleet has no
     dedicated coder seat; its chat seat serves that role too". The alias resolves
-    within its own profile's seats only, one hop (aliases don't chain)."""
+    within its own profile's seats only, one hop (aliases don't chain).
+
+    A model hint is only a hint: when the role declares its own port(s), `resolve`
+    narrows this fallback to seats not sitting on another role's declared port
+    (`other_role_ports`) rather than answering from any same-model seat."""
     out: list[str] = []
 
     def _add(model: str | None) -> None:
@@ -72,6 +76,35 @@ def role_to_seats(role: str) -> list[tuple[str, int]]:
                 m, p = seat.get("model"), seat.get("port")
                 if m and p and (m, int(p)) not in out:
                     out.append((m, int(p)))
+    return out
+
+
+def other_role_ports(role: str) -> set[tuple[str, int]]:
+    """(model, port) pairs declared for roles OTHER than `role` across all profiles.
+
+    `resolve`'s model-only fallback uses this: a seat sitting on a port some other
+    role declared belongs to that role, so it must not answer for `role`. Resolved
+    through role_aliases in both directions — a role and the role it aliases to are
+    the same seat, not someone else's.
+    """
+    keep: set[str] = {role}
+    aliased: set[str] = set()
+    for prof in (load().get("profiles") or {}).values():
+        aliases = prof.get("role_aliases") or {}
+        for name, dest in aliases.items():
+            if role in (name, dest):
+                aliased.add(dest if name == role else name)
+    keep |= aliased
+    out: set[tuple[str, int]] = set()
+    for prof in (load().get("profiles") or {}).values():
+        aliases = prof.get("role_aliases") or {}
+        # A seat reached only via an alias of `role` belongs to `role` as well.
+        mine = keep | {d for d in aliased if d in keep} | {k for k, v in aliases.items() if v in keep}
+        for seat in prof.get("seats") or []:
+            r = seat.get("role")
+            m, p = seat.get("model"), seat.get("port")
+            if r and r not in mine and m and p:
+                out.add((m, int(p)))
     return out
 
 
