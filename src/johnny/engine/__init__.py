@@ -7,8 +7,6 @@ daemon, TUI, and router are thin clients over this.
 
 from __future__ import annotations
 
-import inspect
-
 from .. import config as C
 from ..backends import get_driver
 from ..runtime import probe
@@ -16,23 +14,6 @@ from ..runtime import probe
 
 def load_config() -> dict:
     return C.load_yaml(C.get_paths().config_file) or {}
-
-
-def _docker_backends() -> set[str]:
-    """Backends whose `available()` is really "is docker up?" (see backends/*.py).
-
-    Their False means "the probe failed", which is worth a log line; a non-docker
-    backend that reports False (lmstudio without `lms`, systemd with no systemctl)
-    is just a backend this box doesn't have, so logging it would spam every resolve.
-    """
-    names: set[str] = set()
-    for name in ("vllm", "llamacpp", "radiance"):
-        try:
-            if "docker" in inspect.getsource(get_driver(name).available):
-                names.add(name)
-        except Exception:
-            continue
-    return names
 
 
 def drivers_from_config(cfg: dict | None = None) -> dict:
@@ -60,20 +41,14 @@ def drivers_from_config(cfg: dict | None = None) -> dict:
 def all_seats(cfg: dict | None = None) -> list:
     """Live fleet view across all available backends."""
     seats = []
-    drivers = drivers_from_config(cfg)
-    docker_backends = _docker_backends() if drivers else set()
-    for name, drv in drivers.items():
+    for name, drv in drivers_from_config(cfg).items():
         try:
             ready = drv.available()
         except Exception as e:
             probe.log_probe_error("driver", driver=name, where="available", error=repr(e)[:200])
             continue
         if not ready:
-            # A docker-backed seat that says "unavailable" while docker itself says
-            # no is the empty-fleet case we could never explain afterwards.
-            if name in docker_backends and not probe.docker_available():
-                probe.log_probe_error("driver-unavailable", driver=name)
-            continue
+            continue        # a docker probe that failed has logged itself (probe._probe_docker)
         try:
             seats.extend(drv.runtime_state())
         except Exception as e:

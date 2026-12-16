@@ -210,14 +210,6 @@ def test_log_probe_error_line_shape(tmp_path, monkeypatch):
     assert rec["what"] == "docker ps" and rec["outcome"] == "failed" and rec["rc"] == 1
 
 
-def test_docker_backends_are_the_docker_ones():
-    # The driver-unavailable log must fire for docker-backed drivers only, so the
-    # set that decides it has to name exactly the drivers whose available() probes docker.
-    names = engine._docker_backends()
-    assert {"vllm", "llamacpp", "radiance"} <= names, names
-    assert "lmstudio" not in names and "systemd" not in names, names
-
-
 def test_all_seats_does_not_log_a_disabled_backend(tmp_path, monkeypatch):
     class Disabled(_Driver):
         name = "lmstudio"
