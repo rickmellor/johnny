@@ -25,6 +25,12 @@ class PlacementError(RuntimeError):
     pass
 
 
+def _container_name(model_id: str, port: int | None) -> str:
+    """The docker container name a launch of `model_id` on `port` will use — one
+    definition, used both by build_spec and by up()'s running-container guard."""
+    return f"johnny-{model_id}-{port}"
+
+
 def build_spec(model_id: str, model: dict, placement: dict, gpus: list[int], port: int, cfg: dict, hardware) -> dict:
     roots = cfg.get("roots") or {}
     docker = cfg.get("docker") or {}
@@ -66,7 +72,7 @@ def build_spec(model_id: str, model: dict, placement: dict, gpus: list[int], por
     image = placement.get("image") or C.resolve_image(cfg, device=device, backend=backend)
     visible_env = "HIP_VISIBLE_DEVICES" if (hardware and hardware.vendor == "amd") else "CUDA_VISIBLE_DEVICES"
     return {
-        "container_name": f"johnny-{model_id}-{port}",
+        "container_name": _container_name(model_id, port),
         "image": image,
         "served_model_name": model_id,
         "model_path": model_path,
@@ -197,6 +203,23 @@ def up(
             return _up_lmstudio(model_id, model, placement, cfg)
         if placement.get("backend") == "systemd":
             return _up_systemd(model_id, placement)
+
+        # Second chance at idempotency, docker-backed path only. The probe above can
+        # miss a seat that IS up — all_seats swallows every backend error, so a
+        # transient `docker ps` failure or a probe gap looks exactly like "nothing
+        # running here". Launching then begins with `docker rm -f`, which destroys a
+        # healthy seat (2026-12-15: `johnny profile up` recreated a running, ready
+        # seat this way). Ask the driver that would launch it about the one container
+        # name this launch would use; `alive` is a targeted inspect and never raises.
+        # `swap`/`force` deliberately replace a seat, so they keep the launch; so does
+        # port=None, where the name isn't known until allocate_port below.
+        if port is not None and not swap and not force:
+            guard_drv = get_driver(placement.get("backend") or "vllm")
+            _alive = getattr(guard_drv, "alive", None)
+            name = _container_name(model_id, port)
+            if callable(_alive) and _alive(name):
+                return {"action": "exists", "seat": name, "port": port, "state": "running",
+                        "model": model_id, "note": "container running; fleet probe missed it"}
 
         if swap:
             target = _find_seat(seats, swap)
