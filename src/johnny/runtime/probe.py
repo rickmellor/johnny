@@ -8,10 +8,81 @@ occupancy land at P2/P3; this is the dependency-light stateless core.
 from __future__ import annotations
 
 import json
+import os
+import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 
+from .. import config as C
 from ..util import run
+
+# One retry for a docker probe that came back non-zero. Twice a healthy fleet read
+# as empty because a single `docker info` / `docker ps` hiccup (daemon busy, a
+# transient timeout) returned rc != 0 and nothing was recorded — see
+# <state dir>/probe-errors.jsonl. Half a second is enough for a busy daemon to
+# breathe and short enough that `resolve` still answers promptly.
+RETRY_WAIT_S = 0.5
+
+# The failure log is append-only forever otherwise; rotate once at 1 MiB.
+_LOG_NAME = "probe-errors.jsonl"
+_LOG_MAX_BYTES = 1024 * 1024
+
+
+def _log_file():
+    return C.get_paths().state_dir / _LOG_NAME
+
+
+def log_probe_error(what: str, **fields) -> None:
+    """Append ONE json line to <state dir>/probe-errors.jsonl. Never raises.
+
+    probes swallow their own failures (that is the point of them), so without this
+    an empty fleet view is indistinguishable from a fleet that really is empty.
+    Diagnostics only — nothing reads this file back.
+    """
+    try:
+        path = _log_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if path.stat().st_size > _LOG_MAX_BYTES:
+                path.replace(path.with_name(path.name + ".1"))
+        except OSError:
+            pass  # nothing to rotate, or we can't — the append below decides
+        rec = {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "pid": os.getpid(),
+            "argv": sys.argv[1:4],
+            "what": what,
+        }
+        rec.update(fields)
+        with path.open("a") as f:
+            f.write(json.dumps(rec, default=str) + "\n")
+    except Exception:
+        pass  # a failed diagnostic must never change what a probe returns
+
+
+def _probe_docker(argv: list[str], *, timeout: float, what: str, parse, on_fail):
+    """Run a docker probe once; on a non-zero rc wait RETRY_WAIT_S and run it ONCE more.
+
+    `parse(out)` turns stdout into the probe's value, `on_fail()` is today's failure
+    value (False / []) — the public return values are unchanged either way.
+    """
+    started = time.monotonic()
+    rc, out, err = run(argv, timeout=timeout)
+    if rc == 0:
+        return parse(out)
+    first_rc, first_err, first_dur = rc, err, time.monotonic() - started
+    if RETRY_WAIT_S > 0:
+        time.sleep(RETRY_WAIT_S)
+    rc2, out2, _err2 = run(argv, timeout=timeout)
+    if rc2 == 0:
+        log_probe_error(what, outcome="recovered", rc=first_rc,
+                        stderr=str(first_err)[:200], dur_s=round(first_dur, 2))
+        return parse(out2)
+    log_probe_error(what, outcome="failed", rc=first_rc, rc2=rc2,
+                    stderr=str(first_err)[:200])
+    return on_fail()
+
 
 # Short-TTL memo for the docker probes. One resolve walks 2 drivers × (available +
 # runtime_state), each hitting docker — that's 4× `docker info` (~100ms each) + 2×
@@ -53,8 +124,9 @@ INFER_IMAGE_HINTS = (
 
 def docker_available() -> bool:
     def _probe() -> bool:
-        rc, _, _ = run(["docker", "info"], timeout=6)
-        return rc == 0
+        # rc == 0 is the whole answer for `docker info`, so parse ignores stdout.
+        return _probe_docker(["docker", "info"], timeout=6, what="docker info",
+                             parse=lambda out: True, on_fail=lambda: False)
 
     return _memoized("docker_available", _probe)
 
@@ -62,10 +134,7 @@ def docker_available() -> bool:
 def docker_ps() -> list[dict]:
     """Running containers as a list of dicts (docker's --format json, one per line)."""
 
-    def _probe() -> list[dict]:
-        rc, out, _ = run(["docker", "ps", "--format", "{{json .}}"], timeout=10)
-        if rc != 0:
-            return []
+    def _parse(out: str) -> list[dict]:
         rows: list[dict] = []
         for line in out.splitlines():
             line = line.strip()
@@ -76,6 +145,10 @@ def docker_ps() -> list[dict]:
             except json.JSONDecodeError:
                 continue
         return rows
+
+    def _probe() -> list[dict]:
+        return _probe_docker(["docker", "ps", "--format", "{{json .}}"], timeout=10,
+                             what="docker ps", parse=_parse, on_fail=list)
 
     return _memoized("docker_ps", _probe)
 
