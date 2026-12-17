@@ -131,6 +131,14 @@ def docker_available() -> bool:
     return _memoized("docker_available", _probe)
 
 
+# Only the fields johnny reads, and NOT `{{json .}}`: that renders `.Size`, which makes the docker CLI ask the
+# daemon to size every container, and the daemon fails the WHOLE listing ("snapshotter.Usage failed for <id>")
+# when one of them is being removed at that moment. With gate and job containers coming and going all day that
+# was 585 failed listings in 13 h on specul8 (2026-12-16), 177 of them twice in a row = an empty fleet.
+PS_FIELDS = ("ID", "Names", "Image", "Ports", "Labels", "State", "Status")
+PS_FORMAT = "{" + ",".join('"%s":{{json .%s}}' % (f, f) for f in PS_FIELDS) + "}"
+
+
 def docker_ps() -> list[dict]:
     """Running containers as a list of dicts (docker's --format json, one per line)."""
 
@@ -147,7 +155,7 @@ def docker_ps() -> list[dict]:
         return rows
 
     def _probe() -> list[dict]:
-        return _probe_docker(["docker", "ps", "--format", "{{json .}}"], timeout=10,
+        return _probe_docker(["docker", "ps", "--format", PS_FORMAT], timeout=10,
                              what="docker ps", parse=_parse, on_fail=list)
 
     return _memoized("docker_ps", _probe)

@@ -221,3 +221,21 @@ def test_all_seats_does_not_log_a_disabled_backend(tmp_path, monkeypatch):
          mock.patch.object(engine.probe, "docker_available", return_value=False):
         assert engine.all_seats({}) == []
     assert _log_lines(tmp_path) == [], "a backend this box simply lacks must not spam the log"
+
+
+# --- docker ps must not ask the daemon for container sizes ---
+
+def test_docker_ps_format_never_renders_size(tmp_path, monkeypatch):
+    """`{{json .}}` renders .Size, which makes docker size every container and fail the whole
+    listing while one is being removed (snapshotter.Usage failed). Only named fields."""
+    assert "Size" not in probe.PS_FORMAT
+    assert "{{json .}}" not in probe.PS_FORMAT
+    for f in ("Names", "Image", "Ports", "Labels"):
+        assert "{{json .%s}}" % f in probe.PS_FORMAT
+    _env(tmp_path, monkeypatch)
+    row = {"ID": "abc", "Names": "n", "Image": "i", "Ports": "", "Labels": "a=b", "State": "running", "Status": "Up"}
+    fake = _seq([(0, json.dumps(row), "")])
+    with mock.patch.object(probe, "run", fake):
+        assert probe.docker_ps() == [row]
+    assert len(fake.calls) == 1
+    assert probe.PS_FORMAT in str(fake.calls[0]), fake.calls[0]
